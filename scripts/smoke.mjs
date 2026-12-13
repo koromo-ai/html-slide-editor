@@ -86,9 +86,60 @@ async function checkEditor(port) {
   }
 }
 
+/** --mcp で起こし、initialize と tools/list に答え、stdin を閉じると終わる */
+async function checkMcp(exe) {
+  const child = spawn(exe, ['--mcp'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
+  const replies = [];
+  let buffer = '';
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  const got = (n) =>
+    new Promise((resolve, reject) => {
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        replies.push(...lines.filter(Boolean).map((l) => JSON.parse(l)));
+        if (replies.length >= n) resolve();
+      });
+      child.on('exit', (code) =>
+        reject(new Error(`--mcp が答える前に終わった（${code}）`))
+      );
+    });
+  const send = (message) =>
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  try {
+    const both = got(2);
+    send({
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'smoke', version: '1' },
+      },
+    });
+    send({ id: 2, method: 'tools/list' });
+    await both;
+    const name = replies.find((r) => r.id === 1)?.result?.serverInfo?.name;
+    check(Boolean(name), `--mcp の initialize に答える（${name}）`);
+    const tools = replies.find((r) => r.id === 2)?.result?.tools ?? [];
+    check(
+      tools.some((t) => t.name === 'take_screenshot'),
+      `--mcp の tools/list（${tools.length} 個）`
+    );
+    child.stdin.end();
+    check((await exited) === 0, 'stdin を閉じると --mcp が終わる');
+  } finally {
+    clearTimeout(timer);
+    child.kill();
+  }
+}
+
 async function main(exe) {
   if (!exe) throw new Error('使い方: node smoke.mjs <実行ファイル>');
   await checkFuses(exe);
+  await checkMcp(exe);
   const { child, port } = launch(exe);
   const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
   try {
