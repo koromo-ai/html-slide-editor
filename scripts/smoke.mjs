@@ -99,7 +99,14 @@ async function checkMcp(exe) {
         buffer += chunk;
         const lines = buffer.split('\n');
         buffer = lines.pop();
-        replies.push(...lines.filter(Boolean).map((l) => JSON.parse(l)));
+        for (const line of lines) {
+          // Windows の Electron は stdout に空白だけの行を混ぜることがある。MCP の SDK と同じく読み飛ばし、何だったかは残す
+          if (!line.trim()) {
+            if (line) console.log(`note: --mcp の空白だけの行を飛ばした（${JSON.stringify(line)}）`);
+            continue;
+          }
+          replies.push(JSON.parse(line));
+        }
         if (replies.length >= n) resolve();
       });
       child.on('exit', (code) =>
